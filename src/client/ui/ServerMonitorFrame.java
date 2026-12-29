@@ -8,6 +8,10 @@ import javax.swing.border.LineBorder;
 import javax.swing.table.DefaultTableModel;
 
 public class ServerMonitorFrame extends JFrame {
+    private final java.util.concurrent.ScheduledExecutorService polls=java.util.concurrent.Executors.newScheduledThreadPool(3,Thread.ofVirtual().factory());
+    private final java.util.Map<Integer,vn.nhom05.auction.common.Message> snapshots=new java.util.TreeMap<>();
+    private final java.util.Map<Integer,String> heartbeats=new java.util.HashMap<>();
+    private int primary; private long term;
     public JTable tblServers;
     public DefaultTableModel serverModel;
     public JTextArea txtSystemLog;
@@ -16,7 +20,7 @@ public class ServerMonitorFrame extends JFrame {
     public ServerMonitorFrame() {
         setTitle("Giám sát Hệ thống Auction Server Phân tán");
         setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-        setSize(820, 500);
+        setSize(1000, 560);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout(0, 12));
         getContentPane().setBackground(Theme.BG_LIGHT);
@@ -37,6 +41,7 @@ public class ServerMonitorFrame extends JFrame {
         };
         tblServers = new JTable(serverModel);
         tblServers.setRowHeight(28);
+        tblServers.getTableHeader().setToolTipText("Heartbeat cuối là lần nhận phản hồi STATUS gần nhất của từng máy.");
 
         JPanel center = new JPanel(new GridLayout(2, 1, 0, 12));
         center.setBackground(Theme.BG_LIGHT);
@@ -70,6 +75,31 @@ public class ServerMonitorFrame extends JFrame {
         add(center, BorderLayout.CENTER);
 
         btnClearLog.addActionListener(e -> txtSystemLog.setText(""));
+    }
+    public ServerMonitorFrame(HubSession session) {
+        this();
+        for(var node:session.config.nodes.values()) polls.scheduleWithFixedDelay(() -> sample(session,node),0,2,java.util.concurrent.TimeUnit.SECONDS);
+        btnRefresh.addActionListener(e -> session.config.nodes.values().forEach(n -> polls.execute(() -> sample(session,n))));
+        addWindowListener(new java.awt.event.WindowAdapter() { public void windowClosed(java.awt.event.WindowEvent e) { polls.shutdownNow(); } });
+    }
+    private void sample(HubSession session,vn.nhom05.auction.common.Config.Node node) {
+        try { var m=session.client.statusAt(node); SwingUtilities.invokeLater(() -> {
+            if(!isDisplayable()) return;
+            if(!snapshots.containsKey(node.id())) appendLog("Đã kết nối Server "+node.id());
+            snapshots.put(node.id(),m); heartbeats.put(node.id(),java.time.LocalTime.now().withNano(0).toString());
+            int leader=(int)m.num("primary"); long nextTerm=m.num("term");
+            if(leader>0 && nextTerm>=term && (leader!=primary || nextTerm>term)) { primary=leader; term=nextTerm; appendLog("Server "+leader+" trở thành chủ, nhiệm kỳ "+term); }
+            render(session);
+        }); } catch(Exception ex) { SwingUtilities.invokeLater(() -> { if(!isDisplayable()) return; if(snapshots.remove(node.id())!=null) appendLog("Mất kết nối Server "+node.id()); render(session); }); }
+    }
+    private void render(HubSession session) {
+        serverModel.setRowCount(0);
+        var leader=snapshots.values().stream().filter(m -> m.get("role").equals("PRIMARY")).findFirst().orElse(null);
+        for(var node:session.config.nodes.values()) {
+            var m=snapshots.get(node.id()); String latency="—";
+            if(leader!=null && m!=null) for(var peer:leader.rows) if(peer.get("id").equals(Integer.toString(node.id())) && Boolean.parseBoolean(peer.get("online"))) latency=peer.get("latencyMs")+" ms · thiếu "+peer.get("lag")+" dòng";
+            addServerRow(Integer.toString(node.id()),node.host()+":"+node.clientPort(),m==null?"—":m.get("role").equals("PRIMARY")?"CHỦ":m.get("role").equals("CANDIDATE")?"ĐANG BẦU":"PHỤ",m==null?"Mất kết nối":"Đang hoạt động",latency,heartbeats.getOrDefault(node.id(),"—"));
+        }
     }
 
     // Các hàm hook cho Backend gọi

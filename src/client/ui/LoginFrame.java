@@ -7,6 +7,8 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 
 public class LoginFrame extends JFrame {
+    private final HubSession session;
+    public final JLabel lblError = new JLabel(" ");
     public JTextField txtUsername;
     public JPasswordField txtPassword;
     public JTextField txtServerIP;
@@ -14,10 +16,12 @@ public class LoginFrame extends JFrame {
     public JButton btnRegister;
     public JButton btnLogin;
 
-    public LoginFrame() {
+    public LoginFrame() { this(HubSession.defaults()); }
+    public LoginFrame(HubSession session) {
+        this.session=session;
         setTitle("Đăng nhập - Phòng Đấu Giá Phân Tán");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(440, 520);
+        setSize(480, 590);
         setLocationRelativeTo(null);
         setResizable(false);
         getContentPane().setBackground(Theme.BG_LIGHT);
@@ -30,7 +34,7 @@ public class LoginFrame extends JFrame {
                 new LineBorder(Theme.BORDER, 1, true),
                 new EmptyBorder(30, 30, 25, 30)
         ));
-        card.setPreferredSize(new Dimension(380, 440));
+        card.setPreferredSize(new Dimension(420, 510));
 
         // Header
         JLabel lblIcon = new JLabel("⚖", SwingConstants.CENTER);
@@ -62,8 +66,9 @@ public class LoginFrame extends JFrame {
         // Form fields
         txtUsername = new JTextField();
         txtPassword = new JPasswordField();
-        txtServerIP = new JTextField("localhost");
-        txtPort = new JTextField("8888");
+        var node=session.config.nodes.values().iterator().next();
+        txtServerIP = new JTextField(node.host());
+        txtPort = new JTextField(Integer.toString(node.clientPort()));
 
         card.add(createFieldPanel("Tên đăng nhập (Username)", txtUsername));
         card.add(Box.createVerticalStrut(12));
@@ -105,6 +110,7 @@ public class LoginFrame extends JFrame {
         btnPanel.add(btnLogin);
         btnPanel.add(btnRegister);
         card.add(btnPanel);
+        lblError.setFont(Theme.FONT_SMALL); lblError.setForeground(Theme.DANGER_TEXT); lblError.setAlignmentX(Component.CENTER_ALIGNMENT); card.add(lblError);
         card.add(Box.createVerticalStrut(18));
 
         // Footer
@@ -122,17 +128,17 @@ public class LoginFrame extends JFrame {
         // Ràng buộc dữ liệu trước khi cho vào HomeFrame
         btnLogin.addActionListener(e -> handleLogin());
 
-        btnRegister.addActionListener(e -> JOptionPane.showMessageDialog(
-                this,
-                "Chức năng đăng ký sẽ được kết nối với TCP Server ở phần Backend.",
-                "Thông báo",
-                JOptionPane.INFORMATION_MESSAGE
-        ));
+        btnRegister.addActionListener(e -> authenticate(true));
+        session.bind(this, m -> {});
+        addWindowListener(new java.awt.event.WindowAdapter() { public void windowOpened(java.awt.event.WindowEvent e) { txtUsername.requestFocusInWindow(); } });
     }
 
     private void handleLogin() {
+        authenticate(false);
+    }
+    private void authenticate(boolean register) {
         String user = txtUsername.getText().trim();
-        String pass = new String(txtPassword.getPassword()).trim();
+        char[] chars=txtPassword.getPassword(); String pass=new String(chars); java.util.Arrays.fill(chars,'\0');
         String ip = txtServerIP.getText().trim();
         String portStr = txtPort.getText().trim();
 
@@ -169,26 +175,12 @@ public class LoginFrame extends JFrame {
             return;
         }
 
-        // TODO Backend: Gửi yêu cầu LOGIN qua TCP Socket tới ip:port trước khi mở HomeFrame
-        // Đoạn này được thêm vào ngay trước khi mở HomeFrame:
-        final String MOCK_USER = "admin";
-        final String MOCK_PASS = "123456";
-
-        if (!user.equals(MOCK_USER) || !pass.equals(MOCK_PASS)) {
-            JOptionPane.showMessageDialog(this,
-                    "Sai tên đăng nhập hoặc mật khẩu!\n(Tài khoản test: admin / 123456)",
-                    "Đăng nhập thất bại",
-                    JOptionPane.ERROR_MESSAGE);
-            txtPassword.setText("");
-            txtPassword.requestFocus();
-            return;
-        }
-        // --- Hết đoạn thêm ---
-
-        HomeFrame home = new HomeFrame();
-        home.setUserStatus(user, ip + ":" + port, "Chế độ test UI");
-        home.setVisible(true);
-        dispose();
+        session.connect(ip,port); btnLogin.setEnabled(false); btnRegister.setEnabled(false); lblError.setText("Đang gửi…");
+        session.run(() -> { if(register) session.client.register(user,pass); else session.client.login(user,pass); return true; }, ok -> {
+            btnLogin.setEnabled(true); btnRegister.setEnabled(true); txtPassword.setText("");
+            if(register) lblError.setText("Đăng ký thành công. Bạn có thể đăng nhập.");
+            else { session.load(); session.home(this); }
+        }, e -> { btnLogin.setEnabled(true); btnRegister.setEnabled(true); lblError.setText(HubSession.error(e)); lblError.setToolTipText(lblError.getText()); });
     }
 
     private JPanel createFieldPanel(String labelText, JTextField field) {

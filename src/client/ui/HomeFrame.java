@@ -9,16 +9,20 @@ import javax.swing.border.LineBorder;
 public class HomeFrame extends JFrame {
     public JButton btnTrangChu, btnDoCongNghe, btnDongHo, btnNgheThuat, btnTaiSan, btnMonitor, btnLogout;
     public JButton btnExploreTech;
-    public JLabel lblUserInfo, lblWallet;
+    public JLabel lblUserInfo;
 
     private String currentUser = "—";
-    private String currentServer = "localhost:8888";
+    private String currentServer = "Chưa chọn server";
     private String currentConn = "Chưa kết nối";
 
-    public HomeFrame() {
+    private final HubSession session;
+    public final JButton btnAll=new JButton("Tất cả phiên"), btnCreate=new JButton("Đăng phiên");
+    public HomeFrame() { this(HubSession.defaults()); }
+    public HomeFrame(HubSession session) {
+        this.session=session;
         setTitle("AuctionHub - Trang chủ");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1100, 680);
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        setSize(1280, 740);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
         getContentPane().setBackground(Theme.BG_LIGHT);
@@ -28,6 +32,7 @@ public class HomeFrame extends JFrame {
         add(createBottomStatus(), BorderLayout.SOUTH);
 
         wireNavigation();
+        session.bind(this,m -> { lblUserInfo.setText(session.footer()); btnCreate.setEnabled(session.online()); });
     }
 
     private JPanel createTopNav() {
@@ -58,7 +63,7 @@ public class HomeFrame extends JFrame {
         nav.add(logoPanel, BorderLayout.WEST);
 
         // Menu căn đều ở giữa
-        JPanel menu = new JPanel(new GridLayout(1, 6, 8, 0));
+        JPanel menu = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
         menu.setBackground(Color.WHITE);
         btnTrangChu = createNavBtn("Trang chủ", true);
         btnDoCongNghe = createNavBtn("Đồ công nghệ", false);
@@ -159,7 +164,9 @@ public class HomeFrame extends JFrame {
         left.add(Box.createVerticalStrut(10));
         left.add(desc);
         left.add(Box.createVerticalStrut(18));
-        left.add(btnExploreTech);
+        JPanel explore=new JPanel(new FlowLayout(FlowLayout.LEFT,8,0)); explore.setOpaque(false);
+        explore.add(btnExploreTech); explore.add(btnAll); explore.add(btnCreate); explore.setAlignmentX(Component.LEFT_ALIGNMENT);
+        left.add(explore);
 
         JPanel right = new JPanel();
         right.setLayout(new BoxLayout(right, BoxLayout.Y_AXIS));
@@ -239,37 +246,27 @@ public class HomeFrame extends JFrame {
                 BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER),
                 new EmptyBorder(8, 24, 8, 24)
         ));
-        lblUserInfo = new JLabel("Người dùng: —    |    Server: localhost:8888 (Chưa kết nối)");
+        lblUserInfo = new JLabel("Người dùng: —    |    Server: Chưa chọn server (Chưa kết nối)");
         lblUserInfo.setFont(Theme.FONT_SMALL);
         lblUserInfo.setForeground(Theme.TEXT_DARK);
 
-        lblWallet = new JLabel("Số dư ví: —");
-        lblWallet.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        lblWallet.setForeground(Theme.SUCCESS_TEXT);
-
         bar.add(lblUserInfo, BorderLayout.WEST);
-        bar.add(lblWallet, BorderLayout.EAST);
+
         return bar;
     }
 
     private void wireNavigation() {
-        btnDoCongNghe.addActionListener(e -> openCatalog("Đồ công nghệ"));
-        btnExploreTech.addActionListener(e -> openCatalog("Đồ công nghệ"));
-        btnDongHo.addActionListener(e -> openCatalog("Đồng hồ & Trang sức"));
-        btnNgheThuat.addActionListener(e -> openCatalog("Nghệ thuật & Sưu tầm"));
-        btnTaiSan.addActionListener(e -> openCatalog("Tài sản & Biển số"));
-        btnMonitor.addActionListener(e -> new ServerMonitorFrame().setVisible(true));
-        btnLogout.addActionListener(e -> {
-            new LoginFrame().setVisible(true);
-            dispose();
-        });
-    }
-
-    private void openCatalog(String category) {
-        CatalogFrame cat = new CatalogFrame(category);
-        cat.setUserStatus(currentUser, currentServer, currentConn);
-        cat.setVisible(true);
-        dispose();
+        btnTrangChu.addActionListener(e -> session.home(this));
+        btnDoCongNghe.addActionListener(e -> session.catalog(this,"Đồ công nghệ"));
+        btnDongHo.addActionListener(e -> session.catalog(this,"Đồng hồ & Trang sức"));
+        btnNgheThuat.addActionListener(e -> session.catalog(this,"Nghệ thuật & Sưu tầm"));
+        btnTaiSan.addActionListener(e -> session.catalog(this,"Tài sản & Biển số"));
+        btnMonitor.setVisible(session.client!=null && "ADMIN".equals(session.client.role()));
+        btnMonitor.addActionListener(e -> session.openMonitor());
+        btnLogout.addActionListener(e -> session.logout(this));
+        btnExploreTech.addActionListener(e -> session.catalog(this,"Đồ công nghệ"));
+        btnAll.addActionListener(e -> session.catalog(this,"Tất cả phiên"));
+        btnCreate.addActionListener(e -> new CreateAuctionDialog(this,session).setVisible(true));
     }
 
     // Hook cho Backend
@@ -280,7 +277,5 @@ public class HomeFrame extends JFrame {
         lblUserInfo.setText("Người dùng: " + username + "    |    Server: " + server + " (" + status + ")");
     }
 
-    public void setWalletBalance(String balanceText) {
-        lblWallet.setText("Số dư ví: " + balanceText);
-    }
+
 }

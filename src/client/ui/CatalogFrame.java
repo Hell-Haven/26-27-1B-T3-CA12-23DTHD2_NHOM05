@@ -12,21 +12,25 @@ public class CatalogFrame extends JFrame {
     public JButton btnTrangChu, btnDoCongNghe, btnDongHo, btnNgheThuat, btnTaiSan, btnMonitor, btnLogout;
 
     // Nội dung Catalog
-    public JLabel lblCategoryTitle, lblUserInfo, lblWallet;
+    public JLabel lblCategoryTitle, lblUserInfo;
     public JButton btnRefresh, btnJoinRoom;
     public JTable tblAuctions;
     public DefaultTableModel tableModel;
 
     private String currentCategory;
     private String currentUser = "—";
-    private String currentServer = "localhost:8888";
+    private String currentServer = "Chưa chọn server";
     private String currentConn = "Chưa kết nối";
 
-    public CatalogFrame(String categoryName) {
+    private final HubSession session;
+    public final JButton btnCreate=new JButton("Đăng phiên");
+    public CatalogFrame(String categoryName) { this(HubSession.defaults(),categoryName); }
+    public CatalogFrame(HubSession session,String categoryName) {
+        this.session=session;
         this.currentCategory = categoryName;
         setTitle("AuctionHub - Danh mục: " + categoryName);
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1100, 680);
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        setSize(1280, 740);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
         getContentPane().setBackground(Theme.BG_LIGHT);
@@ -37,17 +41,23 @@ public class CatalogFrame extends JFrame {
 
         wireNavigation();
 
-        // Thêm 1 sản phẩm mẫu để test giao diện (sau này Backend sẽ xóa đoạn này và gọi từ Server)
-        if ("Tài sản & Biển số".equals(categoryName)) {
-            addAuctionRow(
-                "TS001",
-                "Biển số xe 51K - 888.88",
-                "500.000.000",
-                "650.000.000",
-                "02:30",
-                "Đang diễn ra"
-            );
+        session.bind(this,m -> refreshAuctions());
+    }
+
+    private void refreshAuctions() {
+        String selected=tblAuctions.getSelectedRow()<0?"":String.valueOf(tblAuctions.getValueAt(tblAuctions.getSelectedRow(),0));
+        java.util.List<java.util.Map<String,String>> rows=session.auctions.values().stream()
+            .filter(a -> currentCategory.equals("Tất cả phiên") || currentCategory.equals(a.getOrDefault("category","Khác"))).toList();
+        boolean same=rows.size()==tableModel.getRowCount();
+        for(int i=0;same && i<rows.size();i++) same=rows.get(i).get("id").equals(tableModel.getValueAt(i,0));
+        if(!same) tableModel.setRowCount(0);
+        for(int i=0;i<rows.size();i++) {
+            var a=rows.get(i); String id=a.get("id");
+            Object[] values={id,a.get("name"),a.containsKey("startPrice")?HubSession.money(HubSession.num(a,"startPrice")):"—",HubSession.money(HubSession.num(a,"price")),HubSession.duration(session.remaining(id)),session.state(id)};
+            if(!same) tableModel.addRow(values); else for(int col=0;col<values.length;col++) if(!values[col].equals(tableModel.getValueAt(i,col))) tableModel.setValueAt(values[col],i,col);
+            if(id.equals(selected)) tblAuctions.setRowSelectionInterval(i,i);
         }
+        lblUserInfo.setText(session.footer()); btnCreate.setEnabled(session.online());
     }
 
     // Thanh Nav giống hệt HomeFrame & AuctionRoomFrame
@@ -77,7 +87,7 @@ public class CatalogFrame extends JFrame {
         logoPanel.add(logoText);
         nav.add(logoPanel, BorderLayout.WEST);
 
-        JPanel menu = new JPanel(new GridLayout(1, 6, 8, 0));
+        JPanel menu = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
         menu.setBackground(Color.WHITE);
         btnTrangChu = createNavBtn("Trang chủ", false);
         btnDoCongNghe = createNavBtn("Đồ công nghệ", "Đồ công nghệ".equals(currentCategory));
@@ -167,10 +177,11 @@ public class CatalogFrame extends JFrame {
         btnJoinRoom.setFocusPainted(false);
         btnJoinRoom.setCursor(new Cursor(Cursor.HAND_CURSOR));
 
+        actions.add(btnCreate);
         actions.add(btnRefresh);
         actions.add(btnJoinRoom);
 
-        header.add(titleBox, BorderLayout.WEST);
+        header.add(titleBox, BorderLayout.CENTER);
         header.add(actions, BorderLayout.EAST);
 
         // Bảng không chứa dữ liệu giả (0 dòng)
@@ -181,7 +192,14 @@ public class CatalogFrame extends JFrame {
                 return false;
             }
         };
-        tblAuctions = new JTable(tableModel);
+        tblAuctions = new JTable(tableModel) {
+            public String getToolTipText(java.awt.event.MouseEvent e) {
+                int row=rowAtPoint(e.getPoint()), col=columnAtPoint(e.getPoint());
+                return row<0 || col<0 ? null : String.valueOf(getValueAt(row,col));
+            }
+        };
+        int[] widths={90,340,180,180,150,160};
+        for(int i=0;i<widths.length;i++) tblAuctions.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
         tblAuctions.setRowHeight(34);
         tblAuctions.setFont(Theme.FONT_NORMAL);
         tblAuctions.getTableHeader().setFont(Theme.FONT_SUBTITLE);
@@ -203,55 +221,32 @@ public class CatalogFrame extends JFrame {
                 BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER),
                 new EmptyBorder(8, 24, 8, 24)
         ));
-        lblUserInfo = new JLabel("Người dùng: —    |    Server: localhost:8888 (Chưa kết nối)");
+        lblUserInfo = new JLabel("Người dùng: —    |    Server: Chưa chọn server (Chưa kết nối)");
         lblUserInfo.setFont(Theme.FONT_SMALL);
         lblUserInfo.setForeground(Theme.TEXT_DARK);
 
-        lblWallet = new JLabel("Số dư ví: —");
-        lblWallet.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        lblWallet.setForeground(Theme.SUCCESS_TEXT);
-
         bar.add(lblUserInfo, BorderLayout.WEST);
-        bar.add(lblWallet, BorderLayout.EAST);
+
         return bar;
     }
 
     private void wireNavigation() {
-        btnTrangChu.addActionListener(e -> {
-            HomeFrame home = new HomeFrame();
-            home.setUserStatus(currentUser, currentServer, currentConn);
-            home.setVisible(true);
-            dispose();
-        });
-        btnDoCongNghe.addActionListener(e -> openCatalog("Đồ công nghệ"));
-        btnDongHo.addActionListener(e -> openCatalog("Đồng hồ & Trang sức"));
-        btnNgheThuat.addActionListener(e -> openCatalog("Nghệ thuật & Sưu tầm"));
-        btnTaiSan.addActionListener(e -> openCatalog("Tài sản & Biển số"));
-        btnMonitor.addActionListener(e -> new ServerMonitorFrame().setVisible(true));
-        btnLogout.addActionListener(e -> {
-            new LoginFrame().setVisible(true);
-            dispose();
-        });
+        btnTrangChu.addActionListener(e -> session.home(this));
+        btnDoCongNghe.addActionListener(e -> session.catalog(this,"Đồ công nghệ"));
+        btnDongHo.addActionListener(e -> session.catalog(this,"Đồng hồ & Trang sức"));
+        btnNgheThuat.addActionListener(e -> session.catalog(this,"Nghệ thuật & Sưu tầm"));
+        btnTaiSan.addActionListener(e -> session.catalog(this,"Tài sản & Biển số"));
+        btnMonitor.setVisible(session.client!=null && "ADMIN".equals(session.client.role()));
+        btnMonitor.addActionListener(e -> session.openMonitor());
+        btnLogout.addActionListener(e -> session.logout(this));
+        btnRefresh.addActionListener(e -> session.load());
+        btnCreate.addActionListener(e -> new CreateAuctionDialog(this,session).setVisible(true));
+        btnJoinRoom.setEnabled(false);
+        tblAuctions.getSelectionModel().addListSelectionListener(e -> btnJoinRoom.setEnabled(tblAuctions.getSelectedRow()>=0));
         btnJoinRoom.addActionListener(e -> {
-            AuctionRoomFrame room = new AuctionRoomFrame();
-            room.setUserStatus(currentUser, currentServer, currentConn);
-            int row = tblAuctions.getSelectedRow();
-            if (row >= 0) {
-                Object id = tblAuctions.getValueAt(row, 0);
-                Object status = tblAuctions.getValueAt(row, 5);
-                room.setRoomHeader(String.valueOf(id), String.valueOf(status));
-            }
-            room.setVisible(true);
-            dispose();
+            int row=tblAuctions.getSelectedRow(); if(row<0) return;
+            session.room(this,String.valueOf(tblAuctions.getValueAt(row,0)),currentCategory);
         });
-    }
-
-    private void openCatalog(String category) {
-        if (category.equals(currentCategory)) return;
-        CatalogFrame cat = new CatalogFrame(category);
-        cat.setUserStatus(currentUser, currentServer, currentConn);
-        cat.setVisible(true);
-        dispose();
     }
 
     // Các hàm hook cho Backend gọi
@@ -262,9 +257,7 @@ public class CatalogFrame extends JFrame {
         lblUserInfo.setText("Người dùng: " + username + "    |    Server: " + server + " (" + status + ")");
     }
 
-    public void setWalletBalance(String balanceText) {
-        lblWallet.setText("Số dư ví: " + balanceText);
-    }
+
 
     public void clearAuctions() {
         tableModel.setRowCount(0);
