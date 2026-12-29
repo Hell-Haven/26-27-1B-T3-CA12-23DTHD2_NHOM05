@@ -12,23 +12,31 @@ public class AuctionRoomFrame extends JFrame {
     public JButton btnTrangChu, btnDoCongNghe, btnDongHo, btnNgheThuat, btnTaiSan, btnMonitor, btnLogout;
 
     // Room controls
-    public JButton btnLeaveRoom, btnPlus50k, btnPlus100k, btnPlus500k, btnPlaceBid, btnSendChat;
-    public JLabel lblRoomTitle, lblRoomStatus, lblBalance;
-    public JLabel lblProductImage, lblProductName, lblStartPrice, lblBidStep;
-    public JTextArea txtProductDesc, txtChatHistory;
+    public JButton btnLeaveRoom, btnPlus50k, btnPlus100k, btnPlus500k, btnPlaceBid;
+    public JLabel lblRoomTitle, lblRoomStatus;
+    public JLabel lblProductName, lblStartPrice, lblBidStep;
+    public JTextArea txtProductDesc, txtNotifications;
     public JLabel lblCountdown, lblCurrentPrice, lblHighestBidder;
-    public JTextField txtBidAmount, txtChatInput;
+    public JTextField txtBidAmount;
     public JTable tblBidHistory;
     public DefaultTableModel historyModel;
 
     private String currentUser = "—";
-    private String currentServer = "localhost:8888";
+    private String currentServer = "Chưa chọn server";
     private String currentConn = "Chưa kết nối";
 
-    public AuctionRoomFrame() {
+    private final HubSession session;
+    private final String auctionId, returnCategory;
+    public final JLabel lblConnection=new JLabel(), lblMinimum=new JLabel(" "), lblError=new JLabel(" ");
+    public final JButton btnCancel=new JButton("Hủy phiên");
+    private boolean adjusting,dirty,sending;
+    private java.util.List<java.util.Map<String,String>> shownHistory;
+    public AuctionRoomFrame() { this(HubSession.defaults(),"","Tất cả phiên"); }
+    public AuctionRoomFrame(HubSession session,String auctionId,String returnCategory) {
+        this.session=session; this.auctionId=auctionId; this.returnCategory=returnCategory;
         setTitle("AuctionHub - Phòng đấu giá trực tiếp");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1100, 720);
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        setSize(1280, 760);
         setLocationRelativeTo(null);
         setLayout(new BorderLayout());
         getContentPane().setBackground(Theme.BG_LIGHT);
@@ -42,6 +50,8 @@ public class AuctionRoomFrame extends JFrame {
         add(createBody(), BorderLayout.CENTER);
 
         wireNavigation();
+        session.bind(this,m -> refreshRoom()); session.watch(auctionId);
+        addWindowListener(new java.awt.event.WindowAdapter() { public void windowClosed(java.awt.event.WindowEvent e) { session.leave(auctionId); } });
     }
 
     // Thanh Nav giống hệt HomeFrame
@@ -71,7 +81,7 @@ public class AuctionRoomFrame extends JFrame {
         logoPanel.add(logoText);
         nav.add(logoPanel, BorderLayout.WEST);
 
-        JPanel menu = new JPanel(new GridLayout(1, 6, 8, 0));
+        JPanel menu = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
         menu.setBackground(Color.WHITE);
         btnTrangChu = createNavBtn("Trang chủ", false);
         btnDoCongNghe = createNavBtn("Đồ công nghệ", false);
@@ -147,13 +157,9 @@ public class AuctionRoomFrame extends JFrame {
         center.add(lblRoomTitle);
         center.add(lblRoomStatus);
 
-        lblBalance = new JLabel("Số dư: —");
-        lblBalance.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        lblBalance.setForeground(Theme.SUCCESS_TEXT);
-
         h.add(btnLeaveRoom, BorderLayout.WEST);
         h.add(center, BorderLayout.CENTER);
-        h.add(lblBalance, BorderLayout.EAST);
+        h.add(lblConnection, BorderLayout.EAST);
         return h;
     }
 
@@ -164,7 +170,7 @@ public class AuctionRoomFrame extends JFrame {
 
         body.add(createProductPanel());
         body.add(createBiddingPanel());
-        body.add(createHistoryAndChatPanel());
+        body.add(createHistoryAndNotificationsPanel());
         return body;
     }
 
@@ -184,17 +190,11 @@ public class AuctionRoomFrame extends JFrame {
         mid.setLayout(new BoxLayout(mid, BoxLayout.Y_AXIS));
         mid.setBackground(Color.WHITE);
 
-        lblProductImage = new JLabel("Khung ảnh sản phẩm", SwingConstants.CENTER);
-        lblProductImage.setPreferredSize(new Dimension(260, 190));
-        lblProductImage.setMaximumSize(new Dimension(Integer.MAX_VALUE, 190));
-        lblProductImage.setOpaque(true);
-        lblProductImage.setBackground(Theme.BG_LIGHT);
-        lblProductImage.setBorder(new LineBorder(Theme.BORDER, 1));
-        lblProductImage.setForeground(Theme.TEXT_MUTED);
-
         lblProductName = new JLabel("Tên sản phẩm: —");
         lblProductName.setFont(new Font("Segoe UI", Font.BOLD, 16));
         lblProductName.setForeground(Theme.TEXT_DARK);
+        lblProductName.setAlignmentX(Component.LEFT_ALIGNMENT);
+        lblProductName.setMaximumSize(new Dimension(Integer.MAX_VALUE,42));
 
         txtProductDesc = new JTextArea("Mô tả chi tiết sẽ được cập nhật từ Server.");
         txtProductDesc.setFont(Theme.FONT_NORMAL);
@@ -202,12 +202,14 @@ public class AuctionRoomFrame extends JFrame {
         txtProductDesc.setLineWrap(true);
         txtProductDesc.setWrapStyleWord(true);
         txtProductDesc.setEditable(false);
+        txtProductDesc.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        mid.add(lblProductImage);
-        mid.add(Box.createVerticalStrut(12));
+
+
         mid.add(lblProductName);
         mid.add(Box.createVerticalStrut(8));
-        mid.add(txtProductDesc);
+        JScrollPane descriptionScroll=new JScrollPane(txtProductDesc); descriptionScroll.setBorder(BorderFactory.createEmptyBorder()); descriptionScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
+        mid.add(descriptionScroll);
         p.add(mid, BorderLayout.CENTER);
 
         JPanel bottom = new JPanel(new GridLayout(2, 2, 4, 4));
@@ -278,9 +280,9 @@ public class AuctionRoomFrame extends JFrame {
 
         JPanel quick = new JPanel(new GridLayout(1, 3, 8, 0));
         quick.setBackground(Color.WHITE);
-        btnPlus50k = new JButton("+50,000");
-        btnPlus100k = new JButton("+100,000");
-        btnPlus500k = new JButton("+500,000");
+        btnPlus50k = new JButton("+50.000");
+        btnPlus100k = new JButton("+100.000");
+        btnPlus500k = new JButton("+500.000");
         quick.add(btnPlus50k);
         quick.add(btnPlus100k);
         quick.add(btnPlus500k);
@@ -308,11 +310,13 @@ public class AuctionRoomFrame extends JFrame {
 
         controls.add(quick);
         controls.add(Box.createVerticalStrut(12));
+        controls.add(lblMinimum);
         controls.add(amtLbl);
         controls.add(Box.createVerticalStrut(4));
         controls.add(txtBidAmount);
         controls.add(Box.createVerticalStrut(12));
         controls.add(btnPlaceBid);
+        lblError.setForeground(Theme.DANGER_TEXT); controls.add(lblError); controls.add(btnCancel);
 
         p.add(timerBox, BorderLayout.NORTH);
         p.add(priceBox, BorderLayout.CENTER);
@@ -320,7 +324,7 @@ public class AuctionRoomFrame extends JFrame {
         return p;
     }
 
-    private JPanel createHistoryAndChatPanel() {
+    private JPanel createHistoryAndNotificationsPanel() {
         JPanel p = new JPanel(new GridLayout(2, 1, 0, 12));
         p.setBackground(Theme.BG_LIGHT);
 
@@ -342,37 +346,24 @@ public class AuctionRoomFrame extends JFrame {
         histPanel.add(hTitle, BorderLayout.NORTH);
         histPanel.add(new JScrollPane(tblBidHistory), BorderLayout.CENTER);
 
-        // Chat
+        // Server không có chat; vùng này chỉ hiển thị sự kiện thật của phiên.
         JPanel chatPanel = new JPanel(new BorderLayout(0, 8));
         chatPanel.setBackground(Color.WHITE);
         chatPanel.setBorder(BorderFactory.createCompoundBorder(
                 new LineBorder(Theme.BORDER, 1, true),
                 new EmptyBorder(12, 12, 12, 12)
         ));
-        JLabel cTitle = new JLabel("Chat trong phòng");
+        JLabel cTitle = new JLabel("Thông báo phiên");
         cTitle.setFont(Theme.FONT_SUBTITLE);
-        txtChatHistory = new JTextArea();
-        txtChatHistory.setEditable(false);
-        txtChatHistory.setLineWrap(true);
-        txtChatHistory.setWrapStyleWord(true);
-        txtChatHistory.setFont(Theme.FONT_SMALL);
-
-        JPanel inputRow = new JPanel(new BorderLayout(6, 0));
-        inputRow.setBackground(Color.WHITE);
-        txtChatInput = new JTextField();
-        btnSendChat = new JButton("Gửi");
-        btnSendChat.setBackground(Theme.PRIMARY);
-        btnSendChat.setForeground(Color.WHITE);
-        btnSendChat.setOpaque(true);
-        btnSendChat.setContentAreaFilled(true);
-        btnSendChat.setBorderPainted(false);
-        btnSendChat.setFocusPainted(false);
-        inputRow.add(txtChatInput, BorderLayout.CENTER);
-        inputRow.add(btnSendChat, BorderLayout.EAST);
+        txtNotifications = new JTextArea();
+        txtNotifications.setEditable(false);
+        txtNotifications.setLineWrap(true);
+        txtNotifications.setWrapStyleWord(true);
+        txtNotifications.setFont(Theme.FONT_SMALL);
 
         chatPanel.add(cTitle, BorderLayout.NORTH);
-        chatPanel.add(new JScrollPane(txtChatHistory), BorderLayout.CENTER);
-        chatPanel.add(inputRow, BorderLayout.SOUTH);
+        chatPanel.add(new JScrollPane(txtNotifications), BorderLayout.CENTER);
+
 
         p.add(histPanel);
         p.add(chatPanel);
@@ -380,29 +371,65 @@ public class AuctionRoomFrame extends JFrame {
     }
 
     private void wireNavigation() {
-        btnTrangChu.addActionListener(e -> {
-            HomeFrame home = new HomeFrame();
-            home.setUserStatus(currentUser, currentServer, currentConn);
-            home.setVisible(true);
-            dispose();
+        btnTrangChu.addActionListener(e -> session.home(this));
+        btnDoCongNghe.addActionListener(e -> session.catalog(this,"Đồ công nghệ"));
+        btnDongHo.addActionListener(e -> session.catalog(this,"Đồng hồ & Trang sức"));
+        btnNgheThuat.addActionListener(e -> session.catalog(this,"Nghệ thuật & Sưu tầm"));
+        btnTaiSan.addActionListener(e -> session.catalog(this,"Tài sản & Biển số"));
+        btnMonitor.setVisible(session.client!=null && "ADMIN".equals(session.client.role()));
+        btnMonitor.addActionListener(e -> session.openMonitor());
+        btnLogout.addActionListener(e -> session.logout(this));
+        btnLeaveRoom.addActionListener(e -> session.catalog(this,returnCategory));
+        btnPlus50k.addActionListener(e -> plus(50_000));
+        btnPlus100k.addActionListener(e -> plus(100_000));
+        btnPlus500k.addActionListener(e -> plus(500_000));
+        btnPlaceBid.addActionListener(e -> placeBid()); txtBidAmount.addActionListener(e -> placeBid());
+        btnCancel.addActionListener(e -> cancelAuction());
+        txtBidAmount.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { if(!adjusting) dirty=true; }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { if(!adjusting) dirty=true; }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) {}
         });
-        btnDoCongNghe.addActionListener(e -> openCatalog("Đồ công nghệ"));
-        btnDongHo.addActionListener(e -> openCatalog("Đồng hồ & Trang sức"));
-        btnNgheThuat.addActionListener(e -> openCatalog("Nghệ thuật & Sưu tầm"));
-        btnTaiSan.addActionListener(e -> openCatalog("Tài sản & Biển số"));
-        btnMonitor.addActionListener(e -> new ServerMonitorFrame().setVisible(true));
-        btnLogout.addActionListener(e -> {
-            new LoginFrame().setVisible(true);
-            dispose();
-        });
-        btnLeaveRoom.addActionListener(e -> openCatalog("Đồ công nghệ"));
     }
 
-    private void openCatalog(String category) {
-        CatalogFrame cat = new CatalogFrame(category);
-        cat.setUserStatus(currentUser, currentServer, currentConn);
-        cat.setVisible(true);
-        dispose();
+    private void refreshRoom() {
+        var a=session.auctions.get(auctionId); lblConnection.setText(session.status());
+        if(a==null) { btnPlaceBid.setEnabled(false); return; }
+        setRoomHeader(auctionId,session.state(auctionId));
+        lblProductName.setText(a.get("name")); lblProductName.setToolTipText(a.get("name")); txtProductDesc.setText(a.getOrDefault("desc",""));
+        lblStartPrice.setText(HubSession.money(HubSession.num(a,"startPrice"))); lblBidStep.setText(HubSession.money(HubSession.num(a,"step")));
+        lblCurrentPrice.setText(HubSession.money(HubSession.num(a,"price")));
+        lblHighestBidder.setText(("ENDED".equals(a.get("state"))?"Người thắng: ":"Người giữ giá: ")+ (a.getOrDefault("leader","").isBlank()?"Chưa có":a.get("leader")));
+        lblCountdown.setText(java.util.Set.of("ENDED","CANCELLED").contains(a.get("state"))?session.state(auctionId):session.remaining(auctionId)==0?"Đang chốt…":HubSession.duration(session.remaining(auctionId)));
+        lblMinimum.setText("Tối thiểu: "+HubSession.money(HubSession.num(a,"minBid")));
+        if(!dirty) { adjusting=true; txtBidAmount.setText(HubSession.money(HubSession.num(a,"minBid")).replace(" đ","")); adjusting=false; }
+        btnPlaceBid.setEnabled(!sending && session.canBid(auctionId)); btnPlaceBid.setText(sending?"Đang gửi…":"ĐẶT GIÁ (BID)");
+        btnCancel.setVisible(session.user().equals(a.get("seller"))); btnCancel.setEnabled(!sending && session.canCancel(auctionId));
+        var rows=session.histories.get(auctionId);
+        if(rows!=null && rows!=shownHistory) {
+            shownHistory=rows; historyModel.setRowCount(0);
+            for(var b:rows) historyModel.addRow(new Object[]{java.time.Instant.ofEpochMilli(HubSession.num(b,"ts")).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")),b.get("user"),HubSession.money(HubSession.num(b,"amount"))});
+        }
+        String notes=session.notes(auctionId); if(!txtNotifications.getText().equals(notes)) txtNotifications.setText(notes);
+    }
+    private void plus(long delta) {
+        var a=session.auctions.get(auctionId); if(a==null) return;
+        txtBidAmount.setText(HubSession.money(HubSession.num(a,"price")+delta).replace(" đ",""));
+    }
+    private void placeBid() {
+        if(!btnPlaceBid.isEnabled()) return; long value;
+        try { value=HubSession.amount(txtBidAmount.getText()); if(value<1) throw new NumberFormatException(); }
+        catch(NumberFormatException e) { lblError.setText("Số tiền phải là số nguyên dương."); return; }
+        sending=true; lblError.setText(" "); refreshRoom(); String submitted=txtBidAmount.getText();
+        session.run(() -> session.client.command(vn.nhom05.auction.common.Message.of("BID","auction",auctionId,"amount",value)), reply -> {
+            sending=false; session.bidAccepted(auctionId); if(txtBidAmount.getText().equals(submitted)) dirty=false;
+            session.note(auctionId,"Server đã xác nhận lượt đặt "+HubSession.money(value)); refreshRoom();
+        }, e -> { sending=false; lblError.setText(HubSession.error(e)); lblError.setToolTipText(lblError.getText()); refreshRoom(); });
+    }
+    private void cancelAuction() {
+        if(!session.canCancel(auctionId)) return;
+        if(JOptionPane.showConfirmDialog(this,"Hủy phiên chưa có người đặt giá?","Hủy phiên",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION) return;
+        sending=true; refreshRoom(); session.run(() -> session.client.command(vn.nhom05.auction.common.Message.of("CANCEL","auction",auctionId)), reply -> { sending=false; session.note(auctionId,"Đã hủy phiên."); refreshRoom(); }, e -> { sending=false; lblError.setText(HubSession.error(e)); refreshRoom(); });
     }
 
     // Các hàm hook cho Backend gọi qua SwingUtilities.invokeLater(...)
@@ -430,7 +457,5 @@ public class AuctionRoomFrame extends JFrame {
         historyModel.insertRow(0, new Object[]{time, bidder, amount});
     }
 
-    public void appendChat(String sender, String message) {
-        txtChatHistory.append(sender + ": " + message + "\n");
-    }
+
 }
